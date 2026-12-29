@@ -146,6 +146,12 @@
       version = (params.get('version') || '').slice(0, 32);
       showVersion();
       history.replaceState(null, '', location.pathname + location.search);
+      keep(current('editing'));
+    }
+
+    // What is in the form now. `stage` says whether it has changed since Send.
+    function current(stage) {
+      return { stage: stage, at: Date.now(), note: note.value, email: email.value, sentiment: chosen(), version: version };
     }
 
     function restore(draft) {
@@ -166,18 +172,25 @@
       statusLine.className = isError ? 'error' : '';
     }
 
-    // Explains a page that has a draft: after Send, Back or a refresh.
+    // True only for how the help desk brings the browser back: from its own site, or
+    // by redirect, which leaves no more than our origin. A link on one of our pages
+    // carries that page's full address, and a typed address carries nothing.
+    function fromDesk() {
+      return document.referrer === location.origin + '/' || document.referrer.indexOf('https://desk.zoho.com/') === 0;
+    }
+
+    // Puts the draft back, and says what is known if it is unchanged since Send.
     function comeBack(how) {
       var draft = load();
       if (!draft) return;
       send.disabled = false;
       // The text comes back every time: nothing here can tell that the help desk kept it.
       restore(draft);
+      say('');
+      if (draft.stage === 'editing') return;
       copy.hidden = false;
-      // The help desk sends the browser to this address after taking the form, and
-      // that is all we learn. The address typed or bookmarked again has no referrer,
-      // and may follow a refusal.
-      if (how === 'navigate' && document.referrer && draft.stage === 'posting' && Date.now() - draft.at < RETURN_WINDOW_MS) {
+      // Coming back is all we learn, so "sent", never "received", and only once.
+      if (how === 'navigate' && fromDesk() && draft.stage === 'posting' && Date.now() - draft.at < RETURN_WINDOW_MS) {
         draft.stage = 'returned';
         keep(draft);
         return say("Your message was sent. This page can't check that it arrived, so your text is still here.");
@@ -222,7 +235,7 @@
       desk.elements.namedItem('Email').value = address;
       desk.elements.namedItem('Subject').value = 'RemindEm feedback' + (mood ? ': ' + mood : '') + (version ? ' (' + version + ')' : '');
       desk.elements.namedItem('Description').value = description;
-      keep({ stage: 'posting', at: Date.now(), note: note.value, email: address, sentiment: chosen(), version: version });
+      keep(current('posting'));
       send.disabled = true;
       say('Sending…');
       desk.submit();
@@ -237,8 +250,8 @@
       navigator.clipboard.writeText(note.value).then(function () { say('Copied.'); }, byHand);
     });
 
+    form.addEventListener('input', function () { keep(current('editing')); });
     if (location.hash) {
-      keep(null);
       readAddress();
     } else {
       comeBack(performance.getEntriesByType('navigation')[0].type);
