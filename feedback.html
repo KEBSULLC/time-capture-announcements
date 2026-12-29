@@ -117,7 +117,6 @@
     var version = '';
 
     var desk = document.getElementById('desk');
-    var sentText = '';
 
     function load() {
       try { return JSON.parse(sessionStorage.getItem(DRAFT)); } catch (error) { return null; }
@@ -172,27 +171,21 @@
       var draft = load();
       if (!draft) return;
       send.disabled = false;
-      // The help desk sends the browser to this address after taking the form. That
-      // is all we learn, so "sent", never "received", and only once.
-      if (how === 'navigate' && draft.stage === 'posting' && Date.now() - draft.at < RETURN_WINDOW_MS) {
+      // The text comes back every time: nothing here can tell that the help desk kept it.
+      restore(draft);
+      copy.hidden = false;
+      // The help desk sends the browser to this address after taking the form, and
+      // that is all we learn. The address typed or bookmarked again has no referrer,
+      // and may follow a refusal.
+      if (how === 'navigate' && document.referrer && draft.stage === 'posting' && Date.now() - draft.at < RETURN_WINDOW_MS) {
         draft.stage = 'returned';
         keep(draft);
-        sentText = draft.note;
-        say('Your message was sent.' + (draft.note ? ' If you want a record of it, copy it now.' : ''));
-        copy.hidden = !draft.note;
-        return;
+        return say("Your message was sent. This page can't check that it arrived, so your text is still here.");
       }
       if (draft.stage === 'returned') {
-        if (how !== 'back_forward') return;
-        restore(draft);
-        copy.hidden = false;
-        return say('You already sent this message.');
+        return say("You pressed Send for this message earlier. This page can't check that it arrived.");
       }
-      restore(draft);
-      if (draft.stage === 'posting') {
-        copy.hidden = false;
-        say("We can't tell that your message was sent. Your text is still here: try again, or copy it.", true);
-      }
+      say("We can't tell that your message was sent. Your text is still here: try again, or copy it.", true);
     }
 
     function failed(why) {
@@ -204,7 +197,6 @@
     form.addEventListener('submit', function (event) {
       event.preventDefault();
       if (send.disabled) return;
-      sentText = '';
       if (!note.value.trim() && !chosen()) return say('Choose 🙂 or 🙁, or write a note.', true);
       var address = email.value.trim();
       if (!EMAIL.test(address)) {
@@ -238,12 +230,11 @@
 
     copy.addEventListener('click', function () {
       function byHand() {
-        note.value = note.value || sentText;
         note.select();
         say('Press Ctrl+C (Command+C on a Mac) to copy your text.');
       }
       if (!navigator.clipboard) return byHand();
-      navigator.clipboard.writeText(note.value || sentText).then(function () { say('Copied.'); }, byHand);
+      navigator.clipboard.writeText(note.value).then(function () { say('Copied.'); }, byHand);
     });
 
     if (location.hash) {
