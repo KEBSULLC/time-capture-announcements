@@ -250,7 +250,11 @@
       navigator.clipboard.writeText(note.value).then(function () { say('Copied.'); }, byHand);
     });
 
-    form.addEventListener('input', function () { keep(current('editing')); });
+    // Whatever the page said was about the text as it was.
+    form.addEventListener('input', function () {
+      keep(current('editing'));
+      say('');
+    });
     if (location.hash) {
       readAddress();
     } else {
