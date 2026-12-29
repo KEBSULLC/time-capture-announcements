@@ -2,9 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <!-- The page may post to the help desk and nowhere else. Change connect-src together with HELP_DESK. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
-  <meta name="referrer" content="no-referrer">
+  <!-- The page may post its form to the help desk (which sends the browser back here) and
+       nowhere else. No referrer policy is set, on purpose: Zoho silently drops a message
+       that does not say it came from this site. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'self' https://desk.zoho.com; base-uri 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Send feedback — RemindEm</title>
@@ -52,8 +53,9 @@
     <label class="field" for="note">What happened, or what would make it better?</label>
     <textarea id="note" maxlength="2100"></textarea>
 
-    <label class="field" for="email">Your email, if you'd like a reply (optional)</label>
-    <input id="email" type="email" autocomplete="email">
+    <label class="field" for="email">Your email</label>
+    <input id="email" type="email" autocomplete="email" maxlength="120" required aria-describedby="email-why">
+    <p class="muted" id="email-why">We only use this to reply to you.</p>
 
     <div class="trap" aria-hidden="true">
       <label for="trap">Leave this empty</label>
@@ -63,6 +65,7 @@
     <p class="muted" id="version-line" hidden>App version: <span id="version"></span></p>
     <p class="muted">
       KEBSU LLC, the maker of RemindEm, receives what you send through Zoho Desk, its help desk.
+      Zoho also records your browser and Windows version (or other system) and the address of this site.
       See the <a href="privacy.html">privacy policy</a>.
     </p>
 
@@ -75,14 +78,35 @@
 
   <noscript><p>This form needs JavaScript.</p></noscript>
 
+  <!-- Zoho Desk's web form "RemindEm feedback", posted as an ordinary form without Zoho's
+       scripts. These values are public: they are in every page that carries the form.
+       Moving the page to another address needs the form changed in Desk first. -->
+  <form id="desk" method="post" action="https://desk.zoho.com/support/WebToCase" enctype="multipart/form-data" accept-charset="UTF-8" hidden>
+    <input type="hidden" name="xnQsjsdp" value="edbsnb8c6fdcf0af2722549e0d5cde3f3be7c"> <!-- gitleaks:allow -->
+    <input type="hidden" name="xmIwtLD" value="edbsnbc48704fc74b9cffd286721fab504ffb76ef98d85cb545c1f5e2ef4b471c00b2"> <!-- gitleaks:allow -->
+    <input type="hidden" name="xJdfEaS" value="">
+    <input type="hidden" name="actionType" value="Q2FzZXM=">
+    <input type="hidden" name="returnURL" value="https://kebsullc.github.io/time-capture-announcements/feedback.html">
+    <input type="hidden" name="Contact Name" value="RemindEm user">
+    <input type="hidden" name="Email">
+    <input type="hidden" name="Subject">
+    <textarea name="Description"></textarea>
+  </form>
+
   <script>
     'use strict';
-    // Where Send posts. Empty until the help desk's web form exists: the page then
-    // says it could not send, and never claims a message was received.
-    var HELP_DESK = { url: '', fields: {}, names: { sentiment: 'sentiment', note: 'note', version: 'version', email: 'email' } };
-
     // The app's cap (2,000) plus its "shortened" marker.
     var NOTE_MAX = 2100;
+    // The longest description the help desk takes.
+    var DESCRIPTION_MAX = 3000;
+    // Narrower than the browser's own check: the help desk answers an address it
+    // refuses with its own error page, so nothing doubtful may leave this one.
+    var EMAIL = /^[A-Za-z0-9_][A-Za-z0-9_.+'&-]*@(?:[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,22}$/;
+    // What was typed is kept in this tab (never sent anywhere from here), so that
+    // Back, a refresh or a failed send does not lose it.
+    var DRAFT = 'remindem-feedback';
+    // Only a page load this soon after Send is taken to be the help desk's return.
+    var RETURN_WINDOW_MS = 120000;
 
     var form = document.getElementById('form');
     var note = document.getElementById('note');
@@ -92,19 +116,45 @@
     var statusLine = document.getElementById('status');
     var version = '';
 
+    var desk = document.getElementById('desk');
+    var sentText = '';
+
+    function load() {
+      try { return JSON.parse(sessionStorage.getItem(DRAFT)); } catch (error) { return null; }
+    }
+
+    function keep(draft) {
+      try { sessionStorage.setItem(DRAFT, JSON.stringify(draft)); } catch (error) { /* storage is off */ }
+    }
+
+    function choose(sentiment) {
+      if (sentiment === 'happy' || sentiment === 'sad') {
+        form.querySelector('input[value="' + sentiment + '"]').checked = true;
+      }
+    }
+
+    function showVersion() {
+      document.getElementById('version').textContent = version;
+      document.getElementById('version-line').hidden = !version;
+    }
+
     // Anything in the address was written by whoever made the link: it goes in as
     // text (value / textContent), never as HTML.
     function readAddress() {
       var params = new URLSearchParams(location.hash.slice(1));
       note.value = (params.get('note') || '').slice(0, NOTE_MAX);
-      var sentiment = params.get('sentiment');
-      if (sentiment === 'happy' || sentiment === 'sad') {
-        form.querySelector('input[value="' + sentiment + '"]').checked = true;
-      }
+      choose(params.get('sentiment'));
       version = (params.get('version') || '').slice(0, 32);
-      document.getElementById('version').textContent = version;
-      document.getElementById('version-line').hidden = !version;
-      if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+      showVersion();
+      history.replaceState(null, '', location.pathname + location.search);
+    }
+
+    function restore(draft) {
+      note.value = draft.note;
+      email.value = draft.email;
+      choose(draft.sentiment);
+      version = draft.version;
+      showVersion();
     }
 
     function chosen() {
@@ -117,8 +167,36 @@
       statusLine.className = isError ? 'error' : '';
     }
 
-    function failed() {
-      say("Your message wasn't sent. Your text is still here: try again, or copy it.", true);
+    // Explains a page that has a draft: after Send, Back or a refresh.
+    function comeBack(how) {
+      var draft = load();
+      if (!draft) return;
+      send.disabled = false;
+      // The help desk sends the browser to this address after taking the form. That
+      // is all we learn, so "sent", never "received", and only once.
+      if (how === 'navigate' && draft.stage === 'posting' && Date.now() - draft.at < RETURN_WINDOW_MS) {
+        draft.stage = 'returned';
+        keep(draft);
+        sentText = draft.note;
+        say('Your message was sent.' + (draft.note ? ' If you want a record of it, copy it now.' : ''));
+        copy.hidden = !draft.note;
+        return;
+      }
+      if (draft.stage === 'returned') {
+        if (how !== 'back_forward') return;
+        restore(draft);
+        copy.hidden = false;
+        return say('You already sent this message.');
+      }
+      restore(draft);
+      if (draft.stage === 'posting') {
+        copy.hidden = false;
+        say("We can't tell that your message was sent. Your text is still here: try again, or copy it.", true);
+      }
+    }
+
+    function failed(why) {
+      say((why || "Your message wasn't sent.") + ' Your text is still here: try again, or copy it.', true);
       copy.hidden = false;
       send.disabled = false;
     }
@@ -126,39 +204,61 @@
     form.addEventListener('submit', function (event) {
       event.preventDefault();
       if (send.disabled) return;
+      sentText = '';
       if (!note.value.trim() && !chosen()) return say('Choose 🙂 or 🙁, or write a note.', true);
-      if (email.value && !email.checkValidity()) return say("That email address doesn't look right. You can also leave it empty.", true);
+      var address = email.value.trim();
+      if (!EMAIL.test(address)) {
+        copy.hidden = false;
+        email.focus();
+        return say(address
+          ? "That email address doesn't look right. Check it and try again."
+          : 'Enter your email address so we can reply. Without one the message can\'t be sent, but you can copy your text.', true);
+      }
       // A person never sees the trap field, so anything in it is a robot or an autofill.
-      if (document.getElementById('trap').value || !HELP_DESK.url) return failed();
+      if (document.getElementById('trap').value) return failed();
+      if (navigator.onLine === false) return failed("You're offline, so your message wasn't sent.");
 
-      var body = new URLSearchParams(HELP_DESK.fields);
-      var names = HELP_DESK.names;
-      var values = { sentiment: chosen(), note: note.value, version: version, email: email.value };
-      Object.keys(values).forEach(function (key) {
-        if (values[key]) body.set(names[key], values[key]);
-      });
+      var mood = { happy: 'Good', sad: 'Not great' }[chosen()] || '';
+      var description = [
+        note.value.trim() ? note.value : '(no note)', '', '---',
+        'Choice: ' + (mood || 'none'),
+        'App version: ' + (version || 'unknown')
+      ].join('\n');
+      // A form posts each line break as two characters.
+      if (description.replace(/\n/g, '\r\n').length > DESCRIPTION_MAX) return failed('Your note is too long to send: shorten it.');
 
+      desk.elements.namedItem('Email').value = address;
+      desk.elements.namedItem('Subject').value = 'RemindEm feedback' + (mood ? ': ' + mood : '') + (version ? ' (' + version + ')' : '');
+      desk.elements.namedItem('Description').value = description;
+      keep({ stage: 'posting', at: Date.now(), note: note.value, email: address, sentiment: chosen(), version: version });
       send.disabled = true;
       say('Sending…');
-      fetch(HELP_DESK.url, { method: 'POST', body: body, credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(20000) })
-        .then(function (response) {
-          if (!response.ok) return failed();
-          say('Thank you. Your message was received.');
-          copy.hidden = true;
-        }, failed);
+      desk.submit();
     });
 
     copy.addEventListener('click', function () {
       function byHand() {
+        note.value = note.value || sentText;
         note.select();
         say('Press Ctrl+C (Command+C on a Mac) to copy your text.');
       }
       if (!navigator.clipboard) return byHand();
-      navigator.clipboard.writeText(note.value).then(function () { say('Copied.'); }, byHand);
+      navigator.clipboard.writeText(note.value || sentText).then(function () { say('Copied.'); }, byHand);
     });
 
-    readAddress();
-    window.addEventListener('hashchange', readAddress);
+    if (location.hash) {
+      keep(null);
+      readAddress();
+    } else {
+      comeBack(performance.getEntriesByType('navigation')[0].type);
+    }
+    window.addEventListener('hashchange', function () {
+      if (location.hash) readAddress();
+    });
+    // Back to a page the browser kept in memory runs nothing above.
+    window.addEventListener('pageshow', function (event) {
+      if (event.persisted) comeBack('back_forward');
+    });
   </script>
 </body>
 </html>
